@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/*__TITLE__*/</title>
+<meta name="description" content="Replay of one multi-expert analysis run: every tool call, subagent, artifact and decision from the user's request to the published conclusion.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" defer></script>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f6f5f2;--surface:#fcfcfb;--surface-2:#f0efec;--line:#dddbd5;--line-2:#c9c7c0;
+  --ink:#0b0b0b;--ink-2:#52514e;--ink-3:#7a7873;
+  --c1:#2a78d6;--c2:#eb6834;--c3:#1baf7a;--c4:#eda100;--c5:#e87ba4;--c6:#008300;--c7:#4a3aa7;--c8:#e34948;
+  --good:#0ca30c;--warn:#fab219;--serious:#ec835a;--crit:#d03b3b;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --radius:8px;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#121211;--surface:#1a1a19;--surface-2:#232321;--line:#33332f;--line-2:#45453f;
+    --ink:#ffffff;--ink-2:#c3c2b7;--ink-3:#8f8e86;
+    --c1:#3987e5;--c2:#d95926;--c3:#199e70;--c4:#c98500;--c5:#d55181;--c6:#008300;--c7:#9085e9;--c8:#e66767;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#121211;--surface:#1a1a19;--surface-2:#232321;--line:#33332f;--line-2:#45453f;
+  --ink:#ffffff;--ink-2:#c3c2b7;--ink-3:#8f8e86;
+  --c1:#3987e5;--c2:#d95926;--c3:#199e70;--c4:#c98500;--c5:#d55181;--c6:#008300;--c7:#9085e9;--c8:#e66767;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans)}
+a{color:var(--c1)}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--surface);border:1px solid var(--line-2);border-radius:6px;padding:4px 10px;cursor:pointer}
+button:hover{background:var(--surface-2)}
+button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+code,pre,.mono{font-family:var(--mono);font-size:12px}
+pre{white-space:pre-wrap;word-break:break-word;margin:0;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:8px 10px;max-height:60vh;overflow:auto}
+.muted{color:var(--ink-3)}
+.small{font-size:12px}
+.hdr{padding:16px 16px 0;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:20}
+.hdr h1{font-size:18px;margin:0 0 2px;font-weight:650}
+.hdr .sub{color:var(--ink-2);margin:0 0 10px;max-width:1100px}
+.stats{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 10px;font-size:13px}
+.stats b{font-weight:600}
+.tabs{display:flex;gap:2px;flex-wrap:wrap}
+.tabs a{display:inline-block;padding:8px 12px;border-bottom:2px solid transparent;color:var(--ink-2);text-decoration:none;font-weight:500}
+.tabs a.on{color:var(--ink);border-color:var(--ink)}
+.tabs .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+main{padding:14px 16px 60px;max-width:1700px;margin:0 auto}
+section.tab{display:none}section.tab.on{display:block}
+h2{font-size:16px;margin:18px 0 8px}
+h3{font-size:14px;margin:14px 0 6px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.grid{display:grid;gap:12px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:10px 0}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:8px 10px}
+.tile .v{font-size:20px;font-weight:650;letter-spacing:-.01em}
+.tile .k{font-size:12px;color:var(--ink-3)}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
+.controls input[type=range]{flex:1;min-width:200px}
+.time{font-family:var(--mono);font-size:13px;min-width:200px}
+.lanes{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:6px 4px 2px;overflow:hidden}
+.lanes svg{display:block;width:100%}
+.lanes text{font-family:var(--sans);font-size:11px;fill:var(--ink-2)}
+.lanes .lane-label{font-size:11px;fill:var(--ink-2)}
+.lanes .grid line{stroke:var(--line);stroke-width:1}
+.lanes .mark{cursor:pointer}
+.lanes .mark:hover{stroke:var(--ink);stroke-width:1.5}
+.lanes .sel{stroke:var(--ink);stroke-width:2}
+.lanes .stage{cursor:pointer}
+.lanes .playhead{stroke:var(--ink);stroke-width:1.5;stroke-dasharray:3 3;pointer-events:none}
+.split{display:grid;grid-template-columns:minmax(300px,2fr) minmax(360px,3fr);gap:12px;margin-top:12px}
+@media (max-width:900px){.split{grid-template-columns:1fr}}
+.log{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;max-height:70vh}
+.log .filters{display:flex;flex-wrap:wrap;gap:4px;padding:8px;border-bottom:1px solid var(--line)}
+.log .filters input{flex:1;min-width:120px;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.log ol{list-style:none;margin:0;padding:0;overflow:auto;flex:1}
+.log li{padding:6px 10px;border-bottom:1px solid var(--line);cursor:pointer;display:grid;grid-template-columns:64px 18px 1fr;gap:8px;align-items:start}
+.log li:hover{background:var(--surface-2)}
+.log li.sel{background:var(--surface-2);box-shadow:inset 3px 0 0 var(--ink)}
+.log li .t{font-family:var(--mono);font-size:11px;color:var(--ink-3);padding-top:2px}
+.log li .d{width:10px;height:10px;border-radius:50%;margin-top:4px}
+.log li .s{font-size:13px}
+.log li .s .tool{font-weight:600}
+.log li .s .desc{color:var(--ink-2)}
+.log li.stage-head{background:var(--surface-2);font-weight:600;grid-template-columns:1fr;cursor:default;position:sticky;top:0;z-index:1}
+.insp{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;max-height:70vh;overflow:auto}
+.insp h3{margin-top:0}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:4px 10px;font-size:13px;margin:6px 0 10px}
+.kv .k{color:var(--ink-3)}
+.badge{display:inline-block;padding:1px 7px;border-radius:999px;border:1px solid var(--line-2);font-size:11px;line-height:1.5;color:var(--ink-2);background:var(--surface-2);white-space:nowrap}
+.badge.dot::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;background:var(--dot,var(--ink-3));vertical-align:-1px}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip{font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:4px;background:var(--surface-2);border:1px solid var(--line);cursor:pointer}
+.chip:hover{border-color:var(--ink)}
+.navbtns{display:flex;gap:6px;margin-left:auto}
+details{margin:6px 0}
+summary{cursor:pointer;color:var(--ink-2)}
+.pipe{display:flex;gap:4px;overflow-x:auto;padding:4px 0 8px}
+.pipe .st{flex:0 0 auto;min-width:110px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--surface);cursor:pointer}
+.pipe .st:hover,.pipe .st.on{border-color:var(--ink)}
+.pipe .st .id{font-size:11px;color:var(--ink-3)}
+.pipe .st .nm{font-size:12px;font-weight:600;line-height:1.25}
+.pipe .st .bar{height:4px;border-radius:2px;background:var(--c1);margin-top:6px}
+.stagecard{display:grid;grid-template-columns:200px 1fr;gap:12px}
+@media (max-width:900px){.stagecard{grid-template-columns:1fr}}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink-3);font-weight:600;font-size:12px}
+.turn{display:grid;grid-template-columns:190px 1fr;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.turn .badge{white-space:normal;display:inline}
+@media (max-width:900px){.turn{grid-template-columns:1fr}}
+.turn .who{font-weight:600}
+.turn .who .n{color:var(--ink-3);font-weight:400;font-family:var(--mono);font-size:12px}
+.turn .text{font-size:14.5px;line-height:1.5;border-left:3px solid var(--ex,var(--line-2));padding-left:10px}
+.turn .q{background:var(--surface-2);border-radius:6px;padding:6px 10px;margin-top:8px;font-size:13px}
+.ev{font-size:12.5px;margin:3px 0;display:grid;grid-template-columns:86px 1fr;gap:8px}
+.flowwrap{overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
+.flowwrap svg{display:block}
+.flowwrap text{font-family:var(--sans);font-size:11px;fill:var(--ink)}
+.flowwrap .node{cursor:pointer}
+.flowwrap .node:hover rect{stroke:var(--ink);stroke-width:1.5}
+.flowwrap .edge{fill:none;stroke:var(--line-2);stroke-width:1.2}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--ink-2);margin:6px 0}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--dot);margin-right:5px;vertical-align:-1px}
+.finding{margin-bottom:10px}
+.finding h3{margin:0 0 4px}
+.doctabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
+.md{max-width:1000px}
+.md table{font-size:12.5px}
+.md pre{max-height:none}
+.md h1{font-size:18px}.md h2{font-size:15px;margin-top:18px}.md h3{font-size:14px}
+.tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:6px 8px;border-radius:6px;font-size:12px;max-width:380px;z-index:50;display:none;white-space:pre-wrap}
+.agentcard .prompt{max-height:260px}
+.bar-h{height:8px;background:var(--surface-2);border-radius:4px;overflow:hidden;position:relative}
+.bar-h i{position:absolute;top:0;bottom:0;background:var(--c1);border-radius:4px}
+</style>
+</head>
+<body>
+<header class="hdr">
+  <h1 id="title"></h1>
+  <p class="sub" id="subtitle"></p>
+  <div class="stats" id="stats"></div>
+  <nav class="tabs" id="tabs">
+    <a href="#replay" data-tab="replay">Replay</a>
+    <a href="#pipeline" data-tab="pipeline">Pipeline vs design</a>
+    <a href="#discussion" data-tab="discussion">Discussion</a>
+    <a href="#agents" data-tab="agents">Subagents</a>
+    <a href="#flow" data-tab="flow">Information flow</a>
+    <a href="#findings" data-tab="findings">Findings</a>
+    <a href="#docs" data-tab="docs">Artifacts</a>
+    <span class="right small muted"><button id="theme" title="Toggle theme">◐</button></span>
+  </nav>
+</header>
+<main>
+<section class="tab" id="tab-replay">
+  <div class="controls">
+    <button id="play">▶ Play</button>
+    <select id="speed"><option value="4">4×</option><option value="8" selected>8×</option><option value="16">16×</option><option value="32">32×</option></select>
+    <span class="time" id="clock"></span>
+    <input type="range" id="scrub" min="0" max="1000" value="0">
+    <span class="small muted">←/→ or j/k step through tool calls · click any mark</span>
+  </div>
+  <div class="tiles" id="live"></div>
+  <div class="lanes" id="lanes"></div>
+  <div class="legend" id="lanelegend"></div>
+  <div class="split">
+    <div class="log" id="log">
+      <div class="filters" id="filters"></div>
+      <ol id="loglist"></ol>
+    </div>
+    <div class="insp" id="insp"></div>
+  </div>
+</section>
+
+<section class="tab" id="tab-pipeline">
+  <p class="muted small">Stages are curated boundaries over the raw trace; the designed steps are the analyze skill as it stood at the session's git revision. Click a stage to see its calls, what it read and wrote, and how it maps to the design.</p>
+  <div class="pipe" id="pipe"></div>
+  <div id="stagedetail"></div>
+  <h2>Designed workflow against the run</h2>
+  <div class="card"><table id="designed"></table></div>
+</section>
+
+<section class="tab" id="tab-discussion">
+  <div id="disc"></div>
+</section>
+
+<section class="tab" id="tab-agents">
+  <p class="muted small">Seven subagents, all Sonnet, all spawned by the Opus orchestrator. Each card shows the full prompt, the agent's own tool calls and the report handed back.</p>
+  <div class="grid" id="agentlist"></div>
+</section>
+
+<section class="tab" id="tab-flow">
+  <p class="muted small">Artifacts and tools from the raw inputs on the left to the published outputs on the right. Click a node to jump to the stage that produced it.</p>
+  <div class="legend"><span style="--dot:var(--ink-3)">input</span><span style="--dot:var(--c4)">method</span><span style="--dot:var(--c1)">tool / script</span><span style="--dot:var(--c7)">artifact</span><span style="--dot:var(--c2)">agent</span><span style="--dot:var(--c3)">output</span></div>
+  <div class="flowwrap" id="flowbox"></div>
+</section>
+
+<section class="tab" id="tab-findings">
+  <p class="muted small">Observations read off the trace. Each links to the step where it can be checked. Interpretations are marked as such; the numbers are the trace's.</p>
+  <div class="grid" id="findinglist"></div>
+</section>
+
+<section class="tab" id="tab-docs">
+  <div class="doctabs" id="doctabs"></div>
+  <div class="card md" id="docbody"></div>
+</section>
+</main>
+<div class="tip" id="tip"></div>
+
+<script id="data" type="application/json">/*__DATA__*/</script>
+<script>
+(function(){
+'use strict';
+const D = JSON.parse(document.getElementById('data').textContent);
+const $ = (s, r) => (r || document).querySelector(s);
+const el = (tag, attrs, ...kids) => {
+  const n = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v; else if (k === 'style') n.style.cssText = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v != null) n.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) n.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return n;
+};
+const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const fmtDur = s => s == null ? '' : s < 1 ? s.toFixed(2) + 's' : s < 90 ? s.toFixed(1) + 's' : Math.floor(s/60) + 'm ' + Math.round(s%60) + 's';
+const fmtN = n => n == null ? '' : n.toLocaleString('en-US');
+const fmtObj = o => typeof o === 'string' ? o : (o && o.to && o.point) ? `→ ${(EXPERT[o.to]||{n:o.to}).n}: ${o.point}` : Object.entries(o || {}).map(([k,v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join(' · ');
+const T0 = new Date(D.t0);
+const TZ_OFFSET_MIN = -480; // local clock of the machine that ran the session (UTC−8)
+function clockAt(t){ const d = new Date(T0.getTime() + t*1000 + TZ_OFFSET_MIN*60000); return d.toISOString().slice(11,19); }
+const EV = D.events;
+const CALLS = EV.filter(e => e.kind === 'tool_use');
+const TOTAL = D.totals.duration_s;
+const STAGES = D.stages;
+const stageOf = t => STAGES.find((s, i) => t >= s.start_t && (i === STAGES.length-1 || t < STAGES[i+1].start_t)) || STAGES[0];
+const CLS = {query:{c:'var(--c1)',l:'query / read'}, mutate:{c:'var(--c3)',l:'script that writes'}, write:{c:'var(--c7)',l:'Write / Edit'}, delegate:{c:'var(--c2)',l:'Agent spawn'}, skill:{c:'var(--c4)',l:'Skill'}, wait:{c:'var(--ink-3)',l:'Monitor'}, read:{c:'var(--c1)',l:'Read'}};
+const EXPERT = {'warren-buffett':{n:'Warren Buffett',c:'var(--c1)'}, 'stephen-penman':{n:'Stephen Penman',c:'var(--c2)'}, 'jeff-bezos':{n:'Jeff Bezos',c:'var(--c3)'}, 'li-lu':{n:'Li Lu',c:'var(--c4)'}, 'joekray-mond':{n:'Joekray Mond',c:'var(--c5)'}};
+const AGENTS = Object.values(D.agents).sort((a,b) => a.start_t - b.start_t);
+const agentByDesc = {};
+
+// ---------- header ----------
+(function header(){
+  const s = D.session, c = D.totals.cost || {};
+  $('#title').textContent = `${s.company.name} ${s.company.ts_code} · how round 1 of session ${s.session_id} was actually run`;
+  $('#subtitle').textContent = `Question: ${D.round.question}  —  Verdict: ${D.round.conclusion.answer.split('. ')[0]}.`;
+  const items = [
+    ['wall clock', fmtDur(TOTAL)], ['cost', c.totalCostUSD ? '$' + c.totalCostUSD.toFixed(2) : '—'],
+    ['orchestrator tool calls', D.totals.tool_calls], ['subagents', D.totals.subagents],
+    ['model messages', D.totals.model_messages], ['gate', '0 errors · 0 warnings'],
+    ['Observer', `0 high · ${D.observer.weaknesses.filter(w=>w.severity==='medium').length} medium · ${D.observer.weaknesses.filter(w=>w.severity==='low').length} low`],
+    ['commit', D.commit || '—'], ['transcript', D.transcript_id.slice(0,8)]
+  ];
+  $('#stats').append(...items.map(([k,v]) => el('span', null, el('span', {class:'muted'}, k + ' '), el('b', null, v))));
+  $('#theme').onclick = () => { const r = document.documentElement; const cur = r.getAttribute('data-theme'); const dark = cur ? cur==='dark' : matchMedia('(prefers-color-scheme: dark)').matches; r.setAttribute('data-theme', dark ? 'light' : 'dark'); renderLanes(); renderFlow(); };
+})();
+
+// ---------- tabs ----------
+function showTab(name){
+  document.querySelectorAll('section.tab').forEach(s => s.classList.toggle('on', s.id === 'tab-' + name));
+  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === name));
+  if (name === 'flow') renderFlow();
+  if (name === 'docs' && !$('#docbody').dataset.ready) showDoc('workpaper');
+  if (name === 'replay') renderLanes();
+}
+function route(){
+  const h = location.hash.replace('#','') || 'replay';
+  const [tab, ...rest] = h.split('/');
+  showTab(['replay','pipeline','discussion','agents','flow','findings','docs'].includes(tab) ? tab : 'replay');
+  for (const r of rest) { const m = /^e=(\d+)$/.exec(r); if (m) select(+m[1], false); const d = /^doc=(\w+)$/.exec(r); if (d) showDoc(d[1]); const s = /^stage=(\w+)$/.exec(r); if (s) showStage(s[1]); }
+}
+window.addEventListener('hashchange', route);
+
+// ---------- replay state ----------
+let playT = 0, selected = null, playing = false, lastTick = 0, filterKinds = new Set(['tool_use','say','thinking','handback','user']), filterStage = null, query = '';
+const scrub = $('#scrub');
+function setT(t, fromScrub){
+  playT = Math.max(0, Math.min(TOTAL, t));
+  if (!fromScrub) scrub.value = Math.round(playT / TOTAL * 1000);
+  $('#clock').textContent = `${clockAt(playT)}  ·  +${fmtDur(playT)} / ${fmtDur(TOTAL)}`;
+  renderLive(); movePlayhead();
+}
+scrub.oninput = () => { setT(+scrub.value / 1000 * TOTAL, true); const e = lastCallBefore(playT); if (e) select(e.i, true, true); };
+function lastCallBefore(t){ let r = null; for (const c of CALLS) { if (c.t <= t) r = c; else break; } return r; }
+$('#play').onclick = () => { playing = !playing; $('#play').textContent = playing ? '❚❚ Pause' : '▶ Play'; lastTick = performance.now(); if (playing) requestAnimationFrame(tick); };
+function tick(now){
+  if (!playing) return;
+  const dt = (now - lastTick) / 1000 * +$('#speed').value; lastTick = now;
+  setT(playT + dt);
+  const e = lastCallBefore(playT); if (e && e.i !== selected) select(e.i, true, true);
+  if (playT >= TOTAL) { playing = false; $('#play').textContent = '▶ Play'; return; }
+  requestAnimationFrame(tick);
+}
+document.addEventListener('keydown', ev => {
+  if (ev.target.matches('input,select,textarea')) return;
+  if (!$('#tab-replay').classList.contains('on')) return;
+  if (ev.key === 'ArrowRight' || ev.key === 'j') { step(1); ev.preventDefault(); }
+  if (ev.key === 'ArrowLeft' || ev.key === 'k') { step(-1); ev.preventDefault(); }
+  if (ev.key === ' ') { $('#play').click(); ev.preventDefault(); }
+});
+function step(d){
+  const idx = CALLS.findIndex(c => c.i === selected);
+  const next = CALLS[Math.max(0, Math.min(CALLS.length-1, (idx < 0 ? (d>0?-1:CALLS.length) : idx) + d))];
+  if (next) select(next.i);
+}
+
+// ---------- live tiles ----------
+function renderLive(){
+  const done = CALLS.filter(c => c.t <= playT);
+  const by = {}; for (const c of done) by[c.tool] = (by[c.tool]||0)+1;
+  let outTok = 0; for (const e of EV) if (e.usage && e.t <= playT) outTok += e.usage.output_tokens || 0;
+  const files = new Set(); for (const c of done) for (const p of c.writes||[]) files.add(p);
+  const active = AGENTS.filter(a => a.start_t <= playT && a.end_t >= playT).length;
+  const st = stageOf(playT);
+  const tiles = [
+    [st.id + ' ' + st.name, 'stage'], [done.length, 'tool calls so far'], [`${by.Bash||0} / ${(by.Edit||0)+(by.Write||0)} / ${by.Agent||0}`, 'Bash / Edit+Write / Agent'],
+    [fmtN(outTok), 'orchestrator output tokens'], [files.size, 'files written'], [active, 'subagents running'],
+    [AGENTS.filter(a => a.end_t <= playT).length + ' / ' + AGENTS.length, 'subagents done']
+  ];
+  const box = $('#live'); box.innerHTML = '';
+  box.append(...tiles.map(([v,k]) => el('div', {class:'tile'}, el('div', {class:'v', style: String(v).length > 14 ? 'font-size:14px' : ''}, v), el('div', {class:'k'}, k))));
+}
+
+// ---------- lanes ----------
+let laneGeom = null;
+function renderLanes(){
+  const box = $('#lanes'); box.innerHTML = '';
+  const W = Math.max(900, box.clientWidth - 8), L = 118, R = 12, plotW = W - L - R;
+  box.style.overflowX = box.clientWidth - 8 < 900 ? 'auto' : 'hidden';
+  const x = t => L + t / TOTAL * plotW;
+  const rows = [{k:'stage', h:20}, {k:'orch', h:40, label:'Orchestrator (Opus)'}, {k:'narr', h:16, label:'said / thought'}];
+  for (const a of AGENTS) rows.push({k:'agent', a, h:18, label:a.description});
+  rows.push({k:'files', h:20, label:'files written'}, {k:'axis', h:22});
+  let y = 4; for (const r of rows) { r.y = y; y += r.h + 3; }
+  const H = y;
+  laneGeom = {x, L, W, H};
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H); svg.setAttribute('width', W); svg.style.minWidth = W + 'px';
+  const S = (tag, attrs, text) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k,v] of Object.entries(attrs||{})) n.setAttribute(k, v); if (text != null) n.textContent = text; return n; };
+  // grid + axis
+  const g = S('g', {class:'grid'});
+  for (let m = 0; m <= TOTAL/60; m += 2) { const xx = x(m*60); g.append(S('line', {x1:xx, x2:xx, y1:rows[0].y, y2:rows[rows.length-1].y})); g.append(S('text', {x:xx+3, y:H-6}, clockAt(m*60))); }
+  svg.append(g);
+  for (const r of rows) if (r.label) svg.append(S('text', {x:4, y:r.y + r.h/2 + 4, class:'lane-label'}, r.label.length > 20 ? r.label.slice(0,19)+'…' : r.label));
+  // stages
+  const sr = rows[0];
+  STAGES.forEach((st, i) => {
+    const x1 = x(st.start_t), x2 = x(i+1 < STAGES.length ? STAGES[i+1].start_t : TOTAL);
+    const rect = S('rect', {x:x1, y:sr.y, width:Math.max(1, x2-x1-1), height:sr.h, rx:3, fill: i%2 ? 'var(--surface-2)' : 'var(--line)', class:'stage', 'data-stage':st.id});
+    rect.addEventListener('click', () => { filterStage = filterStage === st.id ? null : st.id; renderLog(); showStage(st.id); });
+    tipOn(rect, () => `${st.id} ${st.name}\n${clockAt(st.start_t)} → ${clockAt(st.end_t)} · ${st.tool_calls} calls\n${st.summary}`);
+    svg.append(rect);
+    if (x2-x1 > 24) svg.append(S('text', {x:x1+4, y:sr.y+14, style:'pointer-events:none'}, st.id));
+  });
+  // orchestrator calls
+  const orow = rows[1];
+  for (const c of CALLS) {
+    const w = Math.max(3, (c.duration_s||0) / TOTAL * plotW);
+    const r = S('rect', {x:x(c.t), y:orow.y+4, width:w, height:orow.h-8, rx:1.5, fill:(CLS[c.cls]||CLS.read).c, class:'mark' + (c.i===selected?' sel':''), 'data-i':c.i, stroke: c.is_error ? 'var(--crit)' : 'none', 'stroke-width': c.is_error ? 2 : 0});
+    r.addEventListener('click', () => select(c.i));
+    tipOn(r, () => `${clockAt(c.t)} ${c.tool}${c.is_error?' (error)':''} · ${fmtDur(c.duration_s)}\n${callTitle(c)}`);
+    svg.append(r);
+  }
+  // narration
+  const nrow = rows[2];
+  for (const e of EV) if (e.kind === 'say' || (e.kind === 'thinking' && e.text)) {
+    const cc = S('circle', {cx:x(e.t), cy:nrow.y+nrow.h/2, r:4, fill: e.kind==='say' ? 'var(--ink-2)' : 'none', stroke:'var(--ink-2)', 'stroke-width':1.2, class:'mark'+(e.i===selected?' sel':'')});
+    cc.addEventListener('click', () => select(e.i)); tipOn(cc, () => `${clockAt(e.t)} ${e.kind==='say'?'said':'thought (visible summary)'}\n${e.text.slice(0,220)}`); svg.append(cc);
+  }
+  // agents
+  for (const r of rows) if (r.k === 'agent') {
+    const a = r.a;
+    const bar = S('rect', {x:x(a.start_t), y:r.y+3, width:Math.max(3, x(a.end_t)-x(a.start_t)), height:r.h-6, rx:3, fill:'var(--c2)', 'fill-opacity':.35, class:'mark'});
+    bar.addEventListener('click', () => { location.hash = 'agents'; setTimeout(() => document.getElementById('agent-'+a.id)?.scrollIntoView({behavior:'smooth'}), 50); });
+    tipOn(bar, () => `${a.description}\n${clockAt(a.start_t)} → ${clockAt(a.end_t)} · ${fmtDur(a.end_t-a.start_t)} · ${a.model}\n${Object.entries(a.tools).map(([k,v])=>k+' ×'+v).join(', ')} · ${fmtN(a.usage.output_tokens)} out tokens`);
+    svg.append(bar);
+    for (const e of a.events) if (e.kind === 'tool_use') svg.append(S('rect', {x:x(e.t), y:r.y+5, width:2, height:r.h-10, fill:'var(--c2)', style:'pointer-events:none'}));
+    if (a.spawn_idx != null) { const sp = EV[a.spawn_idx]; const m = S('path', {d:`M${x(sp.t)} ${r.y+r.h/2-5} l5 5 l-5 5 l-5 -5z`, fill:'var(--c2)', class:'mark'}); m.addEventListener('click', () => select(sp.i)); tipOn(m, () => `spawned ${clockAt(sp.t)}`); svg.append(m); }
+    for (const hi of a.handback_idx) { const hb = EV[hi]; const m = S('path', {d:`M${x(hb.t)} ${r.y+r.h/2-5} l5 5 l-5 5 l-5 -5z`, fill:'none', stroke:'var(--c2)', 'stroke-width':1.5, class:'mark'}); m.addEventListener('click', () => select(hb.i)); tipOn(m, () => `hand-back queued ${clockAt(hb.t)}`); svg.append(m); }
+  }
+  // files
+  const frow = rows[rows.length-2];
+  for (const c of CALLS) if (c.writes && c.writes.length) {
+    const r = S('rect', {x:x(c.t)-3, y:frow.y+4, width:7, height:frow.h-8, rx:1, fill:'var(--c7)', class:'mark'+(c.i===selected?' sel':'')});
+    r.addEventListener('click', () => select(c.i)); tipOn(r, () => `${clockAt(c.t)} ${c.tool}\n${c.writes.join('\n')}`); svg.append(r);
+  }
+  svg.append(S('line', {id:'playhead', class:'playhead', x1:x(playT), x2:x(playT), y1:2, y2:H-20}));
+  box.append(svg);
+  $('#lanelegend').innerHTML = '';
+  $('#lanelegend').append(...Object.entries(CLS).filter(([k]) => k !== 'read').map(([k,v]) => el('span', {style:`--dot:${v.c}`}, v.l)), el('span', {style:'--dot:var(--c2);opacity:.6'}, 'subagent lifetime (◆ spawn, ◇ hand-back)'), el('span', {style:'--dot:var(--c7)'}, 'file written'), el('span', {style:'--dot:var(--crit)'}, 'red outline = tool error'));
+}
+function movePlayhead(){ const ph = $('#playhead'); if (ph && laneGeom) { const xx = laneGeom.x(playT); ph.setAttribute('x1', xx); ph.setAttribute('x2', xx); } }
+const tip = $('#tip');
+function tipOn(node, fn){ node.addEventListener('mousemove', ev => { tip.textContent = fn(); tip.style.display = 'block'; const w = tip.offsetWidth; tip.style.left = Math.min(ev.clientX + 12, innerWidth - w - 8) + 'px'; tip.style.top = (ev.clientY + 14) + 'px'; }); node.addEventListener('mouseleave', () => tip.style.display = 'none'); }
+window.addEventListener('resize', () => { if ($('#tab-replay').classList.contains('on')) renderLanes(); });
+
+// ---------- log ----------
+function callTitle(c){
+  const inp = c.input || {};
+  if (c.tool === 'Bash') return inp.description || (inp.command||'').slice(0,80);
+  if (c.tool === 'Agent') return (inp.description || '') + ' → ' + (inp.subagent_type || 'general-purpose');
+  if (c.tool === 'Skill') return 'skill ' + inp.skill;
+  if (c.tool === 'Edit' || c.tool === 'Write' || c.tool === 'Read') return (inp.file_path||'').replace('/Users/lin/Desktop/top-analysts/','') + (inp.pages ? ' p.'+inp.pages : '');
+  if (c.tool === 'Monitor') return inp.description || '';
+  return JSON.stringify(inp).slice(0,80);
+}
+const KINDS = [['tool_use','tool calls'],['say','said to user'],['thinking','thinking'],['handback','hand-backs'],['user','user / system'],['tool_result','results']];
+(function filters(){
+  const f = $('#filters');
+  for (const [k,l] of KINDS) { const b = el('button', {class: filterKinds.has(k) ? 'on' : '', onclick(){ filterKinds.has(k) ? filterKinds.delete(k) : filterKinds.add(k); b.classList.toggle('on'); renderLog(); }}, l); f.append(b); }
+  f.append(el('input', {placeholder:'search commands, outputs, prompts…', oninput(ev){ query = ev.target.value.toLowerCase(); renderLog(); }}));
+})();
+function renderLog(){
+  const ol = $('#loglist'); ol.innerHTML = '';
+  let curStage = null;
+  for (const e of EV) {
+    const kind = e.kind === 'skill_content' || e.kind === 'system' || e.kind === 'notification' || e.kind === 'handback_delivered' ? 'user' : e.kind;
+    if (!filterKinds.has(kind)) continue;
+    if (e.kind === 'thinking' && !e.text) continue;
+    if (filterStage && e.stage !== filterStage) continue;
+    if (query) { const hay = ((e.text||'') + JSON.stringify(e.input||{})).toLowerCase(); if (!hay.includes(query)) continue; }
+    if (e.stage !== curStage) { curStage = e.stage; const st = STAGES.find(s => s.id === curStage); if (st) ol.append(el('li', {class:'stage-head'}, `${st.id} · ${st.name}`, el('span', {class:'muted small'}, ` ${clockAt(st.start_t)} · ${st.tool_calls} calls`))); }
+    const li = el('li', {'data-i':e.i, class: e.i===selected?'sel':'', onclick(){ select(e.i); }});
+    const col = e.kind === 'tool_use' ? (CLS[e.cls]||CLS.read).c : e.kind === 'handback' ? 'var(--c2)' : e.kind === 'say' ? 'var(--ink-2)' : 'transparent';
+    let s;
+    if (e.kind === 'tool_use') s = el('div', {class:'s'}, el('span', {class:'tool'}, e.tool), e.is_error ? el('span', {class:'badge', style:'margin-left:6px;border-color:var(--crit);color:var(--crit)'}, 'error') : null, ' ', el('span', {class:'desc'}, callTitle(e)), e.duration_s != null ? el('span', {class:'muted small'}, ` · ${fmtDur(e.duration_s)}`) : null);
+    else if (e.kind === 'tool_result') s = el('div', {class:'s muted'}, '↳ result ', (e.text||'').slice(0,100).replace(/\s+/g,' '));
+    else if (e.kind === 'handback') s = el('div', {class:'s'}, el('span', {class:'tool'}, 'hand-back'), ' ', el('span', {class:'desc'}, (D.agents[e.agent]||{}).description || e.agent));
+    else s = el('div', {class:'s'}, el('span', {class:'tool'}, e.kind === 'say' ? 'said' : e.kind === 'thinking' ? 'thought' : e.kind), ' ', el('span', {class:'desc'}, (e.text||'').slice(0,110).replace(/\s+/g,' ')));
+    li.append(el('span', {class:'t'}, clockAt(e.t)), el('span', {class:'d', style:`background:${col};border:1px solid ${col==='transparent'?'var(--line-2)':col}`}), s);
+    ol.append(li);
+  }
+}
+
+// ---------- inspector ----------
+function select(i, keepT, quiet){
+  selected = i; const e = EV[i]; if (!e) return;
+  if (!keepT) setT(e.t);
+  document.querySelectorAll('#loglist li').forEach(li => li.classList.toggle('sel', +li.dataset.i === i));
+  const li = $(`#loglist li[data-i="${i}"]`); if (li && !quiet) li.scrollIntoView({block:'nearest'});
+  document.querySelectorAll('#lanes .mark').forEach(m => m.classList.toggle('sel', +m.dataset.i === i));
+  if (!quiet) history.replaceState(null, '', '#replay/e=' + i);
+  renderInspector(e);
+}
+function pre(text, limit){
+  text = text || ''; limit = limit || 6000;
+  if (text.length <= limit) return el('pre', null, text);
+  const p = el('pre', null, text.slice(0, limit) + `\n… (${fmtN(text.length - limit)} more characters)`);
+  const b = el('button', {class:'small', onclick(){ p.textContent = text; b.remove(); }}, 'show all ' + fmtN(text.length) + ' characters');
+  return el('div', null, p, b);
+}
+function renderInspector(e){
+  const box = $('#insp'); box.innerHTML = '';
+  const st = STAGES.find(s => s.id === e.stage);
+  const nav = el('div', {class:'navbtns'}, el('button', {onclick(){ step(-1); }}, '← prev call'), el('button', {onclick(){ step(1); }}, 'next call →'));
+  const head = el('div', {style:'display:flex;align-items:center;gap:8px'}, el('h3', null, `#${e.i} · ${e.kind === 'tool_use' ? e.tool : e.kind === 'say' ? 'said to user' : e.kind === 'thinking' ? 'thinking' : e.kind}`), nav);
+  box.append(head);
+  const kv = el('div', {class:'kv'});
+  const row = (k, v) => kv.append(el('span', {class:'k'}, k), typeof v === 'string' ? el('span', null, v) : v);
+  row('clock', `${clockAt(e.t)} (+${fmtDur(e.t)})`);
+  if (st) row('stage', el('a', {href:'#pipeline/stage='+st.id}, `${st.id} ${st.name}`));
+  if (e.model) row('model', e.model);
+  if (e.usage) row('tokens', `out ${fmtN(e.usage.output_tokens)} · cache read ${fmtN(e.usage.cache_read_input_tokens)} · cache write ${fmtN(e.usage.cache_creation_input_tokens)} · fresh in ${fmtN(e.usage.input_tokens)}`);
+  if (e.kind === 'tool_use') {
+    row('class', el('span', {class:'badge dot', style:`--dot:${(CLS[e.cls]||CLS.read).c}`}, (CLS[e.cls]||CLS.read).l + ' (heuristic)'));
+    if (e.duration_s != null) row('duration', fmtDur(e.duration_s) + (e.tool === 'Agent' ? ' until next call; agent lifetime in its lane' : ''));
+    const chip = p => el('span', {class:'chip', onclick(){ $('#filters input').value = p; query = p.toLowerCase(); renderLog(); }}, p);
+    const reads = (e.artifacts||[]).filter(p => !(e.writes||[]).includes(p));
+    if (reads.length) row('reads', el('div', {class:'chips'}, ...reads.map(chip)));
+    if (e.writes && e.writes.length) row('writes', el('div', {class:'chips'}, ...e.writes.map(chip)));
+  }
+  box.append(kv);
+  if (e.kind === 'tool_use') {
+    const inp = e.input || {};
+    if (e.tool === 'Bash' || e.tool === 'Monitor') { box.append(el('h3', null, 'Input · ' + (inp.description || '')), pre(inp.command)); }
+    else if (e.tool === 'Agent') { box.append(el('h3', null, `Input · prompt to ${inp.description || 'agent'}`), pre(inp.prompt)); const a = e.agent_id && D.agents[e.agent_id]; if (a) box.append(el('p', null, el('a', {href:'#agents', onclick(){ setTimeout(() => document.getElementById('agent-'+a.id)?.scrollIntoView(), 50); }}, `Open this agent's trace → ${a.description} (${fmtDur(a.end_t-a.start_t)}, ${Object.values(a.tools).reduce((x,y)=>x+y,0)} calls)`))); }
+    else if (e.tool === 'Edit') { box.append(el('h3', null, 'Input · Edit ' + inp.file_path), el('div', {class:'small muted'}, 'old_string'), pre(inp.old_string), el('div', {class:'small muted'}, 'new_string'), pre(inp.new_string)); }
+    else if (e.tool === 'Write') { box.append(el('h3', null, 'Input · Write ' + inp.file_path), pre(inp.content)); }
+    else box.append(el('h3', null, 'Input'), pre(JSON.stringify(inp, null, 1)));
+    if (e.result_idx != null) { const r = EV[e.result_idx]; box.append(el('h3', null, 'Output' + (r.is_error ? ' · error' : '') + (r.text ? ` · ${fmtN(r.text.length)} chars` : '')), pre(r.text || '(empty)')); }
+  } else if (e.kind === 'tool_result') {
+    if (e.call_idx != null) box.append(el('p', null, el('a', {href:'#', onclick(ev){ ev.preventDefault(); select(e.call_idx); }}, '↑ the call that produced this')));
+    box.append(pre(e.text));
+  } else if (e.kind === 'handback') {
+    const a = D.agents[e.agent];
+    box.append(el('p', {class:'muted small'}, `Report returned by ${a ? a.description : e.agent}; the harness queued it to the orchestrator.`), pre(e.text));
+  } else if (e.kind === 'thinking') {
+    box.append(e.text ? pre(e.text) : el('p', {class:'muted'}, 'Redacted thinking block: the transcript stores only a signature. Nothing of the reasoning is recoverable here.'));
+  } else box.append(pre(e.text, 20000));
+}
+
+// ---------- pipeline ----------
+(function pipeline(){
+  const p = $('#pipe');
+  const maxDur = Math.max(...STAGES.map((s,i) => (i+1<STAGES.length ? STAGES[i+1].start_t : TOTAL) - s.start_t));
+  STAGES.forEach((s, i) => {
+    const dur = (i+1<STAGES.length ? STAGES[i+1].start_t : TOTAL) - s.start_t;
+    p.append(el('div', {class:'st', id:'pipe-'+s.id, onclick(){ showStage(s.id); }}, el('div', {class:'id'}, `${s.id} · ${fmtDur(dur)} · ${s.tool_calls} calls`), el('div', {class:'nm'}, s.name), el('div', {class:'bar', style:`width:${Math.max(6, dur/maxDur*100)}%`})));
+  });
+  const t = $('#designed');
+  t.append(el('tr', null, el('th', null, 'skill step'), el('th', null, 'what it asks'), el('th', null, 'stages in the run'), el('th', null, 'what happened')));
+  for (const d of D.designed) t.append(el('tr', null, el('td', null, el('b', null, d.step + ' ' + d.title)), el('td', {class:'muted'}, d.text), el('td', null, ...d.stages.map(s => el('a', {href:'#pipeline/stage='+s, style:'margin-right:6px'}, s))), el('td', null, d.note)));
+  showStage(STAGES[0].id);
+})();
+function showStage(id){
+  const s = STAGES.find(x => x.id === id); if (!s) return;
+  document.querySelectorAll('.pipe .st').forEach(n => n.classList.toggle('on', n.id === 'pipe-'+id));
+  const i = STAGES.indexOf(s); const dur = (i+1<STAGES.length ? STAGES[i+1].start_t : TOTAL) - s.start_t;
+  const calls = EV.slice(s.events[0], s.events[1]+1).filter(e => e.kind === 'tool_use');
+  const designed = D.designed.filter(d => d.stages.includes(id));
+  const box = $('#stagedetail'); box.innerHTML = '';
+  box.append(el('div', {class:'card stagecard'},
+    el('div', null, el('h3', {style:'margin-top:0'}, `${s.id} · ${s.name}`),
+      el('div', {class:'kv', style:'grid-template-columns:90px 1fr'},
+        el('span',{class:'k'},'clock'), el('span',null,`${clockAt(s.start_t)} → ${clockAt(s.start_t+dur)}`),
+        el('span',{class:'k'},'duration'), el('span',null,fmtDur(dur)),
+        el('span',{class:'k'},'calls'), el('span',null,Object.entries(s.tools).map(([k,v])=>`${k} ×${v}`).join(', ') || '—'),
+        el('span',{class:'k'},'errors'), el('span',null,String(s.errors)),
+        el('span',{class:'k'},'out tokens'), el('span',null,fmtN(s.output_tokens)),
+        el('span',{class:'k'},'designed'), el('span',null,s.designed)),
+      el('button', {onclick(){ location.hash = 'replay'; filterStage = id; renderLog(); if (calls[0]) select(calls[0].i); }}, 'Replay this stage →')),
+    el('div', null, el('p', {style:'margin-top:0'}, s.summary),
+      designed.length ? el('div', null, ...designed.map(d => el('p', {class:'small'}, el('b', null, d.step + ' ' + d.title + ': '), d.note))) : null,
+      el('h3', null, 'Reads'), el('div', {class:'chips'}, ...(s.artifacts_read.length ? s.artifacts_read.map(p => el('span', {class:'chip'}, p)) : [el('span', {class:'muted small'}, 'no repository paths in the commands')])),
+      el('h3', null, 'Writes'), el('div', {class:'chips'}, ...(s.artifacts_written.length ? s.artifacts_written.map(p => el('span', {class:'chip'}, p)) : [el('span', {class:'muted small'}, 'nothing written')])),
+      el('h3', null, `Calls (${calls.length})`),
+      el('table', null, ...calls.map(c => el('tr', {style:'cursor:pointer', onclick(){ location.hash = 'replay/e=' + c.i; }}, el('td', {class:'mono muted', style:'white-space:nowrap'}, clockAt(c.t)), el('td', null, el('span', {class:'badge dot', style:`--dot:${(CLS[c.cls]||CLS.read).c}`}, c.tool)), el('td', null, callTitle(c), c.is_error ? el('span', {class:'badge', style:'margin-left:6px;border-color:var(--crit);color:var(--crit)'}, 'error') : null), el('td', {class:'muted mono', style:'white-space:nowrap'}, fmtDur(c.duration_s))))))));
+}
+
+// ---------- discussion ----------
+(function discussion(){
+  const box = $('#disc'); const R = D.round;
+  const wk = D.observer.weaknesses;
+  const refs = w => (w.ref||'').split(',').map(x => x.trim());
+  box.append(el('h2', null, 'Inputs the panel spoke from'),
+    el('div', {class:'card'}, el('p', {class:'small muted', style:'margin-top:0'}, 'Five opening notes returned by the first-read agents (S4). The orchestrator composed the turns from these notes, the cards and the workpaper.'),
+      ...AGENTS.filter(a => /first read/i.test(a.description)).map(a => el('details', null, el('summary', null, el('b', null, a.description), ` · ${fmtDur(a.end_t-a.start_t)} · ${fmtN(a.usage.output_tokens)} out tokens`), pre(EV[a.handback_idx[0]]?.text || a.report, 8000)))));
+  box.append(el('h2', null, `Eleven turns · ${R.statements.length} statements, ${R.statements.reduce((n,s)=>n+(s.evidence||[]).length,0)} evidence items`),
+    el('p', {class:'small muted'}, 'Each turn: the spoken text, the question it hands on, the evidence items with their provenance class (data = read from S1/S2/DuckDB; derived = formula with bound inputs; source = a passage read in the source files; unverifiable = labelled as not checkable locally), and the Observer findings that cite the turn. All turns were composed in one output at 01:46:50 and seven were rewritten at 01:54:00.'));
+  const legend = el('div', {class:'legend'}, ...Object.entries(EXPERT).map(([k,v]) => el('span', {style:`--dot:${v.c}`}, v.n)));
+  box.append(legend);
+  for (const s of R.statements) {
+    const ex = EXPERT[s.expert] || {n:s.expert, c:'var(--ink-3)'};
+    const ws = wk.filter(w => refs(w).includes('t'+s.n));
+    const ps = D.observer.patterns.filter(w => refs(w).includes('t'+s.n));
+    const evs = (s.evidence||[]).map(e => el('div', {class:'ev'}, el('span', null, el('span', {class:'badge'}, e.prov)), el('span', null, e.claim, el('span', {class:'muted'}, ` — ${e.source}`), e.formula ? el('div', {class:'mono muted'}, `${e.formula}  ← ${JSON.stringify(e.inputs)} = ${e.result}`) : null, e.values ? el('div', {class:'mono muted'}, JSON.stringify(e.values)) : null, e.unverifiable ? el('div', {class:'muted small'}, 'unverifiable: ' + e.unverifiable) : null)));
+    box.append(el('div', {class:'turn', style:`--ex:${ex.c}`},
+      el('div', null, el('div', {class:'who'}, el('span', {class:'n'}, `t${s.n} `), ex.n), el('div', {class:'small muted'}, `confidence ${s.confidence}`), (s.challenges||[]).length ? el('div', {class:'small'}, el('span', {class:'badge'}, 'challenges'), ' ', s.challenges.map(fmtObj).join('; ')) : null, (s.concessions||[]).length ? el('div', {class:'small'}, el('span', {class:'badge'}, 'concedes'), ' ', s.concessions.map(fmtObj).join('; ')) : null, s.thinker_used ? el('div', {class:'small'}, el('span', {class:'badge'}, 'thinker'), ' ' + (s.thinker_used.thinker ? `${s.thinker_used.thinker} ${s.thinker_used.method||''}` : fmtObj(s.thinker_used))) : null,
+        ...ws.map(w => el('div', {class:'small', style:'margin-top:4px'}, el('span', {class:'badge', style:`border-color:${w.severity==='medium'?'var(--serious)':'var(--line-2)'}`}, `${w.label} ${w.tag} · ${w.severity}`), el('div', {class:'muted'}, w.resolution ? '→ ' + w.resolution : ''))),
+        ...ps.map(w => el('div', {class:'small', style:'margin-top:4px'}, el('span', {class:'badge', style:'border-color:var(--good)'}, 'pattern · ' + w.tag)))),
+      el('div', null, el('div', {class:'text'}, s.text), s.question ? el('div', {class:'q'}, el('b', null, 'hands on: '), s.question) : null,
+        el('details', null, el('summary', null, `${evs.length} evidence items`), ...evs),
+        ws.length ? el('details', null, el('summary', null, 'Observer notes on this turn'), ...ws.map(w => el('p', {class:'small'}, el('b', null, w.label + ' ' + w.tag), ': ' + w.note))) : null)));
+  }
+  box.append(el('h2', null, 'Disagreements'), el('div', {class:'card'}, el('table', null, el('tr', null, el('th',null,'topic'), el('th',null,'positions'), el('th',null,'status'), el('th',null,'resolution')), ...R.disagreements.map(d => el('tr', null, el('td', null, el('b', null, d.topic)), el('td', null, ...Object.entries(d.positions).map(([k,v]) => el('div', {class:'small'}, el('b', {style:`color:${(EXPERT[k]||{}).c}`}, (EXPERT[k]||{n:k}).n + ': '), v))), el('td', null, el('span', {class:'badge'}, d.status)), el('td', {class:'small'}, d.resolution))))));
+  const c = R.conclusion;
+  box.append(el('h2', null, `Conclusion · confidence ${c.confidence}`), el('div', {class:'card'}, el('p', {style:'margin-top:0;font-size:14.5px'}, c.answer), el('h3', null, 'What would change our mind'), el('ul', null, ...(c.what_would_change_our_mind||[]).map(x => el('li', null, typeof x === 'string' ? x : JSON.stringify(x)))), el('h3', null, 'Open questions'), el('ul', null, ...(c.open_questions||[]).map(x => el('li', null, typeof x === 'string' ? x : JSON.stringify(x)))), el('h3', null, 'Next question candidates'), el('ol', null, ...R.next_question_candidates.map(x => el('li', null, x))), el('h3', null, 'Thinkers consulted'), el('ul', null, ...R.thinkers_consulted.map(x => el('li', null, x.thinker ? `${x.thinker} ${x.method}: ${x.used_for}` : 'declined: ' + x.declined_because)))));
+  box.append(el('h2', null, 'Observer verdict and the fix loop'), el('div', {class:'card'}, el('p', {class:'small muted', style:'margin-top:0'}, 'Weaknesses logged by the independent Observer (S9), with what the orchestrator did about each (S10). The checker had passed the round with 0 errors and 0 warnings before this review.'), el('table', null, el('tr', null, el('th',null,''), el('th',null,'tag'), el('th',null,'severity'), el('th',null,'expert'), el('th',null,'turn'), el('th',null,'what the Observer saw'), el('th',null,'resolution')), ...wk.map(w => el('tr', null, el('td', null, el('b', null, w.label)), el('td', null, w.tag), el('td', null, el('span', {class:'badge', style:`border-color:${w.severity==='medium'?'var(--serious)':'var(--line-2)'}`}, w.severity)), el('td', {class:'small'}, w.expert || 'round'), el('td', {class:'mono small'}, w.ref), el('td', {class:'small'}, w.note), el('td', {class:'small'}, w.resolution)))),
+    el('h3', null, 'Patterns worth keeping'), el('ul', null, ...D.observer.patterns.map(p => el('li', {class:'small'}, el('b', null, p.tag), ` (${p.expert}, ${p.ref}): ${p.note}`))),
+    D.observer.metrics[0] ? el('p', {class:'mono small muted'}, 'metrics line: ' + JSON.stringify(D.observer.metrics[0])) : null));
+  box.append(el('h2', null, 'Knowledge candidates → what ingest kept'), el('div', {class:'card'}, el('table', null, el('tr', null, el('th',null,'#'), el('th',null,'kind'), el('th',null,'text'), el('th',null,'source'), el('th',null,'confidence')), ...R.knowledge_candidates.map((k,i) => el('tr', null, el('td', null, String(i+1)), el('td', null, k.kind), el('td', {class:'small'}, k.text), el('td', {class:'small muted'}, k.source), el('td', null, k.confidence)))), el('p', {class:'small muted'}, 'Written to knowledge/ by improve.py ingest as F-000915-001…004 and H-000915-001…002; see the Artifacts tab.')));
+})();
+
+// ---------- agents ----------
+(function agents(){
+  const box = $('#agentlist');
+  for (const a of AGENTS) {
+    const calls = a.events.filter(e => e.kind === 'tool_use' && e.tool !== 'SubagentHandback');
+    const spawn = a.spawn_idx != null ? EV[a.spawn_idx] : null;
+    box.append(el('div', {class:'card agentcard', id:'agent-'+a.id},
+      el('div', {style:'display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline'}, el('h3', {style:'margin:0'}, a.description), el('span', {class:'muted small'}, `${a.agent_type} · ${a.model} · ${clockAt(a.start_t)} → ${clockAt(a.end_t)} · ${fmtDur(a.end_t - a.start_t)}`), spawn ? el('a', {class:'small', href:'#replay/e='+spawn.i}, 'spawn call in replay →') : null),
+      el('div', {class:'tiles'}, ...[[calls.length,'tool calls'],[fmtN(a.usage.output_tokens),'output tokens'],[fmtN(a.usage.cache_read_input_tokens),'cache-read tokens'],[fmtN(a.usage.cache_creation_input_tokens),'cache-write tokens'],[a.events.filter(e=>e.kind==='thinking').length,'thinking blocks']].map(([v,k]) => el('div', {class:'tile'}, el('div', {class:'v', style:'font-size:16px'}, v), el('div', {class:'k'}, k)))),
+      el('details', null, el('summary', null, 'Prompt (what it was given)'), pre(a.prompt, 12000)),
+      el('details', {open:''}, el('summary', null, `Steps (${calls.length} tool calls)`), el('table', null, ...calls.map(c => { const r = a.events.find(x => x.kind === 'tool_result' && x.tool_use_id === c.tool_use_id); return el('tr', null, el('td', {class:'mono muted', style:'white-space:nowrap'}, clockAt(c.t)), el('td', null, el('b', null, c.tool)), el('td', null, el('details', null, el('summary', null, c.tool === 'Bash' ? (c.input.description || c.input.command.slice(0,90)) : c.tool === 'Read' ? (c.input.file_path||'').replace('/Users/lin/Desktop/top-analysts/','') : JSON.stringify(c.input).slice(0,90)), c.tool === 'Bash' ? pre(c.input.command, 4000) : pre(JSON.stringify(c.input, null, 1), 2000), r ? el('div', null, el('div', {class:'small muted'}, 'result'), pre(r.text, 4000)) : null))); }))),
+      el('details', null, el('summary', null, 'Report handed back'), pre(EV[a.handback_idx[0]]?.text || a.report, 12000))));
+  }
+})();
+
+// ---------- flow ----------
+let flowDone = false;
+function renderFlow(){
+  const box = $('#flowbox'); box.innerHTML = '';
+  const F = D.flow; const colW = 178, rowH = 54, nodeW = 150, nodeH = 36, pad = 16;
+  const cols = {}; for (const n of F.nodes) { cols[n.col] = cols[n.col] || []; n.row = cols[n.col].length; cols[n.col].push(n); }
+  const maxRow = Math.max(...Object.values(cols).map(c => c.length));
+  const W = (Math.max(...F.nodes.map(n => n.col)) + 1) * colW + pad*2, H = maxRow * rowH + pad*2;
+  const pos = n => ({x: pad + n.col*colW, y: pad + n.row*rowH + (maxRow - cols[n.col].length) * rowH / 2});
+  const S = (tag, attrs, text) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k,v] of Object.entries(attrs||{})) n.setAttribute(k, v); if (text != null) n.textContent = text; return n; };
+  const svg = S('svg', {width:W, height:H, viewBox:`0 0 ${W} ${H}`});
+  const byId = Object.fromEntries(F.nodes.map(n => [n.id, n]));
+  const color = {input:'var(--ink-3)', method:'var(--c4)', tool:'var(--c1)', artifact:'var(--c7)', agent:'var(--c2)', output:'var(--c3)'};
+  for (const [a,b] of F.edges) { const A = pos(byId[a]), B = pos(byId[b]); const x1 = A.x + nodeW, y1 = A.y + nodeH/2, x2 = B.x, y2 = B.y + nodeH/2; const mx = (x1+x2)/2; svg.append(S('path', {class:'edge', d:`M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`})); }
+  for (const n of F.nodes) {
+    const p = pos(n); const g = S('g', {class:'node', transform:`translate(${p.x},${p.y})`});
+    g.append(S('rect', {width:nodeW, height:nodeH, rx:6, fill:'var(--surface)', stroke:color[n.kind]||'var(--line-2)', 'stroke-width':1.5}));
+    g.append(S('rect', {width:5, height:nodeH, rx:2, fill:color[n.kind]||'var(--line-2)'}));
+    const words = n.label; const line1 = words.length > 24 ? words.slice(0, 24) : words, line2 = words.length > 24 ? words.slice(24, 50) : null;
+    g.append(S('text', {x:11, y: line2 ? 15 : 22}, line1)); if (line2) g.append(S('text', {x:11, y:29}, line2));
+    if (n.stage) { g.addEventListener('click', () => { location.hash = 'pipeline/stage=' + n.stage; }); tipOn(g, () => { const st = STAGES.find(s => s.id === n.stage); return `${n.label}\n${n.kind} · produced in ${st.id} ${st.name} (${clockAt(st.start_t)})\nclick to open the stage`; }); }
+    else tipOn(g, () => `${n.label}\n${n.kind} · present before the run`);
+    svg.append(g);
+  }
+  box.append(svg);
+}
+
+// ---------- findings ----------
+(function findings(){
+  const box = $('#findinglist');
+  // refs are UTC clock strings on the session's date; resolve to the first call at or after that instant
+  const resolveRef = r => { const m = /^(\d\d):(\d\d):(\d\d)$/.exec(r); if (!m) return null; const ref = Date.UTC(T0.getUTCFullYear(), T0.getUTCMonth(), T0.getUTCDate(), +m[1], +m[2], +m[3]); const t = (ref - T0.getTime())/1000; return CALLS.find(c => c.t >= t - 0.5) || null; };
+  for (const f of D.findings) {
+    box.append(el('div', {class:'card finding'}, el('div', {class:'small muted'}, f.area), el('h3', null, f.title), el('p', {style:'margin:0 0 6px'}, f.text), el('div', {class:'chips'}, ...f.refs.map(r => { const c = resolveRef(r); return c ? el('a', {class:'chip', href:'#replay/e='+c.i}, `${clockAt(c.t)} · ${c.tool} · ${callTitle(c).slice(0,50)}`) : el('span', {class:'chip'}, r); }))));
+  }
+})();
+
+// ---------- docs ----------
+const DOCS = [['workpaper','Workpaper (final)'],['observer_note','Observer note'],['round_md','Round as published'],['factsheet','Fact sheet'],['skill_at_revision','analyze SKILL.md at revision'],['observe_skill_at_revision','observe SKILL.md at revision'],['knowledge_facts','knowledge/facts'],['knowledge_hypotheses','knowledge/hypotheses'],['proposals','Card proposals'],['card_diff','Card, playbook, checklist diff'],['session','session.json']];
+(function docs(){ const t = $('#doctabs'); for (const [k,l] of DOCS) t.append(el('button', {id:'doc-'+k, onclick(){ location.hash = 'docs/doc=' + k; }}, l)); })();
+function showDoc(k){
+  const body = $('#docbody'); body.dataset.ready = '1'; body.innerHTML = '';
+  document.querySelectorAll('#doctabs button').forEach(b => b.classList.toggle('on', b.id === 'doc-'+k));
+  let text;
+  if (k === 'proposals') text = Object.entries(D.docs.proposals).map(([n,t]) => `<!-- ${n} -->\n\n${t}`).join('\n\n---\n\n');
+  else if (k === 'card_diff') { body.append(el('p', {class:'small muted'}, `git show ${D.commit} — experts/stephen-penman.md, knowledge/playbook.md, skills/analyze/CHECKLIST.md`), pre(D.card_diff || '(diff not available)', 40000)); return; }
+  else if (k === 'session') { body.append(pre(JSON.stringify(D.session, null, 1), 40000)); return; }
+  else text = D.docs[k];
+  if (!text) { body.append(el('p', {class:'muted'}, 'not available')); return; }
+  if (window.marked) { body.innerHTML = marked.parse(text); }
+  else { body.append(pre(text, 100000)); if (document.readyState !== 'complete') window.addEventListener('load', () => { if (window.marked && $('#tab-docs').classList.contains('on')) showDoc(k); }, {once:true}); }
+}
+
+// ---------- boot ----------
+renderLog();
+route();
+if (selected == null) { const first = CALLS[0]; if (first) select(first.i, false, true); }
+setT(selected != null ? EV[selected].t : 0);
+})();
+</script>
+</body>
+</html>
