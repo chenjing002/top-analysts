@@ -22,7 +22,7 @@ with access to the files.
 | [`observer/`](observer/OBSERVER.md) | Review protocol, [tag vocabulary](observer/TAGS.md), the cross-session log and metrics, and versioned proposals for changes to role cards. |
 | [`data/`](data/DATA_DICTIONARY.md) | Fact-sheet generator and S1/S2 definitions. |
 | [`sessions/`](sessions/SCHEMA.md) | Session and round schema. `sessions/index.json` feeds the site. |
-| `site/`, `scripts/` | Static viewer, renderer, index builder, validator, and publishing script. `scripts/calc.py` holds the shared formulas, `scripts/check_round.py` the round gate, `scripts/improve.py` the improvement loop. |
+| `site/`, `scripts/` | Static viewer, renderer, index builder, validator, and publishing script. `scripts/data.py` is the query layer over a session's data (`describe`, `concepts`, `get`, `sql`, `duck`, `peek`; results stored as `data/q/<qid>.json` and cited by id), `scripts/calc.py` holds the shared formulas (inputs bound to stored cells; `--emit` stores the evidence item), `scripts/round.py` writes a round turn by turn and checks each turn on write, `scripts/check_round.py` the round gate, `scripts/improve.py` the improvement loop. |
 | `source-files/` | Expert source material. Treat it as read-only. |
 
 ## Shared rules
@@ -50,7 +50,8 @@ with access to the files.
 - Use expert cards as analytical lenses. Attribute new judgments to the panel or its simulated
   roles. Quote the original writers only when the wording can be verified at a source anchor.
 - Separate company evidence, calculations, assumptions, and hypotheses. Label every reported
-  number with a source and cite the inputs to derived numbers. For annual reports, cite the year
+  number with a source — the stored query id from `scripts/data.py` for anything read from the
+  data layer — and cite the inputs to derived numbers. For annual reports, cite the year
   and section actually read. Put missing evidence and unverified channel checks in `open_questions`.
 - State the period, tax basis, capital basis, and ownership scope when comparing returns. Penman’s
   RNOA, Mauboussin’s ROIC, and Greenblatt’s tangible-capital return use different definitions.
@@ -62,9 +63,13 @@ with access to the files.
   For valuation, use the reverse curve (implied growth across required returns) and justify the inputs.
 - Use the [proposal process](observer/OBSERVER.md#3-proposals-to-change-an-expert-file) for changes
   to expert role cards. Keep the scope of changes tied to the research or maintenance request.
-- Every computed figure comes from a named function in `scripts/calc.py` (or states its formula and
-  inputs in the evidence item), so the same formula is used in the chat, the workpaper and the
-  checker. `skills/analyze/CHECKLIST.md` lists the rules `scripts/check_round.py` enforces.
+- Every computed figure comes from a named function in `scripts/calc.py`, its inputs bound to stored
+  results (`calc.py --dir <session> … --emit`), or states its formula and inputs in the evidence
+  item, so the same formula and the same numbers are used in the chat, the workpaper and the
+  checker. `skills/analyze/CHECKLIST.md` lists the rules `scripts/check_round.py` enforces as
+  errors; its advisory warnings and the Observer's method checks are in
+  `skills/observe/references/round-checks.md`. Method lives in `skills/analyze/references/`, read
+  when the question needs it, not as a mandated sequence.
 - The system improves itself one round at a time: the Observer tags what it finds, the ingest step
   files it in `observer/log.jsonl`, and recurrence drafts card proposals or playbook entries. Do not
   skip the ingest; a round without it leaves no memory.

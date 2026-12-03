@@ -8,7 +8,8 @@ Checks
   knowledge/**        every entry line has an id, date, confidence and source; ids unique;
                       hypotheses never carry confidence "high"
   sessions/**/round-*.json  required keys; every evidence item has a source; statements have expert in
-                      participants; participants exist in experts/
+                      participants; participants exist in experts/; a round without ended_at is in
+                      progress (scripts/round.py) and warns instead of failing on its conclusion
   observer/proposals/*.md   status is one of drafting|proposed|validated|applied|rejected; applied proposals
                       reference a validation note
   knowledge/playbook.md     P-NNN entries well formed, ids unique, tags known
@@ -139,7 +140,9 @@ def check_sessions(slugs):
                     err(f"{rel}: statement {i} evidence {j} has no source")
             if s.get("phase") == "opening" and not s.get("evidence"):
                 warn(f"{rel}: opening statement by {s.get('expert')} cites no evidence")
-        if r.get("conclusion", {}).get("confidence") not in ("high", "medium", "low"):
+        if not r.get("ended_at") and not (r.get("conclusion") or {}).get("answer"):
+            warn(f"{rel}: round in progress — close it with scripts/round.py close")
+        elif r.get("conclusion", {}).get("confidence") not in ("high", "medium", "low"):
             err(f"{rel}: conclusion.confidence must be high|medium|low")
         if not rf.with_suffix(".md").exists():
             err(f"{rel}: not rendered — run scripts/render_round.py")

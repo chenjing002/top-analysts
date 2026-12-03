@@ -1,5 +1,10 @@
 # bme.duckdb — Data Dictionary for Equity Research Queries
 
+> **Query layer:** `python3 scripts/data.py describe|concepts|get|sql <session>` works over
+> `facts.sqlite`, the long table the fetcher builds from the S1/S2 JSON; `scripts/data.py duck
+> <session> "SELECT …"` runs read-only SQL against this database through the project venv and
+> stores the result as `data/q/<qid>.json` for citation. The SQL recipes in §5 run unchanged there.
+>
 > **Default fact-sheet source is now local JSON, not this database.** `data/fetch.py` reads the
 > agent-friendly JSON of AshareValueLine (S1) and business-model-explorer (S2): per-company files
 > with `years` and `metrics[key].values` (S2, keys such as `raw:revenue`, `oi_after_tax`, `rnoa`,

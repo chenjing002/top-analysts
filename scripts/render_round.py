@@ -43,6 +43,8 @@ def render(r: dict) -> str:
             L.append("**Evidence**")
             for e in s["evidence"]:
                 vals = f" — {json.dumps(e['values'], ensure_ascii=False)}" if e.get("values") else ""
+                if not vals and e.get("calc") and e.get("result") is not None:
+                    vals = f" — result {json.dumps(e['result'], ensure_ascii=False)}"
                 L.append(f"- {e['claim']} _(source: {e['source']})_{vals}")
             L.append("")
         if s.get("challenges"):

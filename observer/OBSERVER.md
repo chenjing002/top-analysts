@@ -66,7 +66,11 @@ One sentence, with the reason it is the highest-value open question.
 The `## Log` block is the machine-readable half of the note: `scripts/improve.py ingest` files it
 in `observer/log.jsonl`, where tags accumulate across sessions. One line per weakness and per
 pattern; `expert: null` marks a shared workflow problem. When a tag recurs, the playbook
-(`knowledge/playbook.md`) carries the tag's rule with the observer's note as the example.
+(`knowledge/playbook.md`) carries the tag's rule with the observer's note as the example, routed
+by the tag's `route` column: only a `gate` tag (a deterministic truth check) becomes a
+`check_round.py` rule; the rest point to a reference file. The checker's stall signals (T1–T4)
+are information in the metrics; the Observer logs `thinker-missed` only when the round stalled on
+the point and no method was tried.
 
 ## 3. Proposals to change an expert file
 

@@ -3,7 +3,24 @@
 
 One definition per formula, with the basis stated, so the discussion, the workpaper and
 `scripts/check_round.py` all compute the same number. Every function carries a doctest;
-run `python3 scripts/calc.py --test`. Command line: `python3 scripts/calc.py <fn> k=v ...`.
+run `python3 scripts/calc.py --test`.
+
+Command line
+  python3 scripts/calc.py <fn> k=v ...                         typed inputs (exploring)
+  python3 scripts/calc.py --dir SESSION <fn> k=q07:raw:cfo@2025 ...   inputs bound to stored cells
+  python3 scripts/calc.py --dir SESSION --from q07 fcf cfo=raw:cfo@2025 capex=raw:capex_paid@2025
+  python3 scripts/calc.py --dir SESSION expr "c / rev" c=q07:… rev=q07:…   ad-hoc arithmetic
+  … --pick KEY        keep one output of a function that returns several
+  … --emit [--claim "…"]   store the result as q/<qid>.json (kind calc) and print the evidence item
+
+An input is a number, a list `[a,b]`, or a reference to a stored result from scripts/data.py
+(`qNN:COLUMN@ROW`; with `--from qNN` the `qNN:` may be left off; a list parameter takes a whole
+column or range, `q07:raw:ni@2016-2025`). `--emit` writes the evidence item a turn cites with
+`{"ref": "<qid>"}` (scripts/round.py) or pastes as is: `calc` (function and the references, as
+written), `inputs` (resolved values), `result`. The checker re-resolves every reference and
+recomputes the function, so a typed number cannot pass for a bound one. A stored calc result is
+itself a reference (`ev=q13`), so calculations chain. Typed inputs other than the stated choices
+in PARAMS (r, g, tax …) leave the item without exact provenance.
 
 Conventions
 - Money in 亿元 unless the function says otherwise (`yi()` converts yuan).
@@ -13,9 +30,61 @@ Conventions
 """
 from __future__ import annotations
 
+import ast
+import inspect
+import json
 import math
+import operator
 import statistics
 import sys
+import typing
+from pathlib import Path
+
+# Inputs that are the analyst's stated choices, not data: typing them keeps exact provenance.
+PARAMS = {"r", "r_f", "g", "tax", "pretax_yield", "years"}
+
+
+# ---------- arithmetic for figures no named function covers ----------
+
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+        ast.Pow: operator.pow, ast.USub: operator.neg, ast.UAdd: operator.pos}
+
+
+def expr(formula: str, **inputs) -> float:
+    """Plain arithmetic over named inputs: `+ - * / **`, parentheses, `sum`, `min`, `max`, `abs`
+    (× − ÷ accepted). The round checker evaluates every evidence `formula` with this function,
+    so the chat, the workpaper and the gate compute the same number. An input may be a list,
+    for `sum(x)`.
+
+    >>> round(expr("(c25 - r25) - (c20 - r20)", c25=34.7478, r25=22.2839, c20=21.9206, r20=18.2103), 4)
+    8.7536
+    >>> expr("sum(x) / n", x=[1, 2, 3], n=2)
+    3.0
+    """
+    node = ast.parse(formula.replace("×", "*").replace("−", "-").replace("÷", "/"), mode="eval")
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return float(n.value)
+        if isinstance(n, ast.Name):
+            if n.id not in inputs:
+                raise KeyError(n.id)
+            v = inputs[n.id]
+            return [float(x) for x in v] if isinstance(v, list) else float(v)
+        if isinstance(n, ast.BinOp) and type(n.op) in _OPS:
+            return _OPS[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in _OPS:
+            return _OPS[type(n.op)](ev(n.operand))
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("sum", "min", "max", "abs"):
+            args = [ev(a) for a in n.args]
+            if n.func.id == "sum":
+                return float(sum(args if len(args) > 1 else args[0] if isinstance(args[0], list) else args))
+            return float({"min": min, "max": max, "abs": abs}[n.func.id](*args))
+        raise ValueError(f"unsupported expression: {ast.dump(n)}")
+
+    return ev(node)
 
 
 # ---------- units and growth ----------
@@ -330,14 +399,117 @@ def per_share(x: float, shares: float) -> float:
 
 # ---------- cli ----------
 
-_PUBLIC = {k: v for k, v in list(globals().items()) if callable(v) and not k.startswith("_") and k not in ("annotations",)}
+_PUBLIC = {k: v for k, v in list(globals().items())
+           if inspect.isfunction(v) and not k.startswith("_") and v.__module__ == __name__}
+
+
+def _data():
+    """scripts/data.py, which owns stored results and references (one module copy for all callers)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import data
+    return data
+
+
+def list_params(fn) -> set[str]:
+    """Parameters annotated as lists: a reference bound to one of them yields every cell it names."""
+    hints = typing.get_type_hints(fn)
+    return {k for k, h in hints.items() if k != "return" and typing.get_origin(h) is list}
+
+
+def bind(spec, as_list: bool | None, d, cache: dict, default_qid: str | None = None):
+    """A number, a list, or a reference → its value. `as_list` None (for `expr`) gives a scalar for
+    one cell and a list for several. Returns (value, spec as written with its qid, qids used)."""
+    if isinstance(spec, (int, float)):
+        return float(spec), spec, set()
+    if isinstance(spec, list):
+        vals, specs, qids = [], [], set()
+        for x in spec:
+            v, s, q = bind(x, False, d, cache, default_qid)
+            vals.append(v)
+            specs.append(s)
+            qids |= q
+        return vals, specs, qids
+    D = _data()
+    if d is None:
+        raise D.RefError(f"{spec!r} is a reference; pass --dir SESSION so it can be resolved")
+    full = D.full_ref(spec, default_qid)
+    res = D.resolve_ref(d, full, cache)
+    vals = [v for _, v in res["cells"]]
+    if as_list:
+        return vals, full, {res["qid"]}
+    if len(vals) == 1:
+        return vals[0], full, {res["qid"]}
+    if as_list is None:
+        return vals, full, {res["qid"]}
+    raise D.RefError(f"{full} names {len(vals)} cells ({[lab for lab, _ in res['cells']][:8]}); name one row with @ROW")
+
+
+def compute(fn_name: str, args: dict, d=None, cache: dict | None = None, default_qid: str | None = None,
+            formula: str | None = None, pick: str | None = None) -> dict:
+    """Bind `args` (numbers, lists or references), run the function and return
+    {"inputs", "specs", "qids", "out"}; `out` is the picked or whole result. The checker calls this
+    with the specs stored in an evidence item's `calc`."""
+    fn = _PUBLIC.get(fn_name)
+    if fn is None:
+        raise KeyError(f"unknown function {fn_name!r}")
+    cache = {} if cache is None else cache
+    lists = list_params(fn)
+    inputs, specs, qids = {}, {}, set()
+    for k, spec in args.items():
+        as_list = None if fn_name == "expr" else (k in lists)
+        inputs[k], specs[k], q = bind(spec, as_list, d, cache, default_qid)
+        qids |= q
+    out = expr(formula, **inputs) if fn_name == "expr" else fn(**inputs)
+    if pick:
+        if not isinstance(out, dict) or pick not in out:
+            raise KeyError(f"--pick {pick}: {fn_name} returns {list(out) if isinstance(out, dict) else 'one value'}")
+        out = out[pick]
+    return {"inputs": inputs, "specs": specs, "qids": qids, "out": out}
+
+
+def _fmt(v) -> str:
+    return f"{v:.6g}" if isinstance(v, float) else str(v)
+
+
+def evidence_item(fn_name: str, res: dict, claim: str | None, formula: str | None, pick: str | None) -> dict:
+    out, inputs = res["out"], res["inputs"]
+    shown = ", ".join(f"{k} {_fmt(v) if not isinstance(v, list) else '[' + ', '.join(_fmt(x) for x in v) + ']'}" for k, v in inputs.items())
+    if isinstance(out, dict):
+        auto = f"{fn_name}: " + ", ".join(f"{k} {_fmt(v)}" for k, v in out.items()) + f" ({shown})"
+    else:
+        auto = f"{fn_name}{'.' + pick if pick else ''} = {_fmt(out)} ({shown})"
+    r6 = lambda x: {k: r6(v) for k, v in x.items()} if isinstance(x, dict) else [r6(v) for v in x] if isinstance(x, list) else float(f"{x:.6g}")
+    out, inputs = r6(out), r6(inputs)
+    calc_rec = {"fn": fn_name, "args": res["specs"]}
+    if formula:
+        calc_rec["formula"] = formula
+    if pick:
+        calc_rec["pick"] = pick
+    qids = sorted(res["qids"])
+    return {"claim": claim or auto,
+            "source": f"derived: calc.{fn_name}" + (f" from {', '.join(qids)}" if qids else ""),
+            "calc": calc_rec,
+            "formula": formula or f"calc.{fn_name}({', '.join(inputs)})" + (f"[{pick!r}]" if pick else ""),
+            "inputs": inputs, "result": out}
+
+
+def _parse_value(raw: str):
+    s = raw.strip()
+    if s.startswith("[") and s.endswith("]"):
+        return [_parse_value(x) for x in s[1:-1].split(",") if x.strip()]
+    try:
+        return float(s)
+    except ValueError:
+        return s
 
 
 def _main(argv: list[str]) -> int:
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         for name, fn in sorted(_PUBLIC.items()):
-            if fn.__module__ == __name__ and fn.__doc__:
+            if fn.__doc__:
                 print(f"  {name:28s} {fn.__doc__.strip().splitlines()[0]}")
         return 0
     if argv[0] == "--test":
@@ -345,23 +517,67 @@ def _main(argv: list[str]) -> int:
         failed, total = doctest.testmod(sys.modules[__name__])
         print(f"calc: {total - failed}/{total} doctests passed")
         return 1 if failed else 0
-    fn = _PUBLIC.get(argv[0])
-    if fn is None or fn.__module__ != __name__:
-        print(f"unknown function {argv[0]}")
-        return 2
-    kwargs = {}
-    for kv in argv[1:]:
-        k, v = kv.split("=", 1)
-        if v.startswith("["):
-            kwargs[k] = [float(x) for x in v.strip("[]").split(",") if x]
+    opts, pos, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--dir", "--from", "--pick", "--claim"):
+            if i + 1 >= len(argv):
+                print(f"{a} needs a value")
+                return 2
+            opts[a[2:]] = argv[i + 1]
+            i += 2
+        elif a == "--emit":
+            opts["emit"] = True
+            i += 1
         else:
-            kwargs[k] = float(v)
-    out = fn(**kwargs)
+            pos.append(a)
+            i += 1
+    if not pos or pos[0] not in _PUBLIC:
+        print(f"unknown function {pos[0] if pos else ''}; `python3 scripts/calc.py --help` lists them")
+        return 2
+    fn_name, rest = pos[0], pos[1:]
+    formula = None
+    if fn_name == "expr":
+        if not rest or "=" in rest[0]:
+            print('expr needs a formula first: expr "a / b" a=… b=…')
+            return 2
+        formula, rest = rest[0], rest[1:]
+    args = {}
+    for kv in rest:
+        if "=" not in kv:
+            print(f"expected name=value, got {kv!r}")
+            return 2
+        k, v = kv.split("=", 1)
+        args[k] = _parse_value(v)
+    d = _data().resolve_dir(opts["dir"]) if opts.get("dir") else None
+    try:
+        res = compute(fn_name, args, d, {}, opts.get("from"), formula, opts.get("pick"))
+    except (KeyError, TypeError, ValueError, ZeroDivisionError) as e:
+        print(f"calc {fn_name}: {e.args[0] if isinstance(e, KeyError) and e.args else e}")
+        return 2
+    out = res["out"]
     if isinstance(out, dict):
         for k, v in out.items():
-            print(f"{k} = {v:.6g}")
+            print(f"{k} = {_fmt(v)}")
     else:
-        print(f"{out:.6g}")
+        print(_fmt(out))
+    for k, s in res["specs"].items():
+        if s != res["inputs"][k]:
+            v = res["inputs"][k]
+            print(f"  {k} = {_fmt(v) if not isinstance(v, list) else [round(x, 6) for x in v]} ← {s}")
+    if opts.get("emit"):
+        item = evidence_item(fn_name, res, opts.get("claim"), formula, opts.get("pick"))
+        if d is not None:
+            cols = list(out) if isinstance(out, dict) else [opts.get("pick") or "result"]
+            row = list(out.values()) if isinstance(out, dict) else [out]
+            stmt = f"calc {fn_name}" + (f" {formula!r}" if formula else "") + "".join(f" {k}={s}" for k, s in res["specs"].items()) + (f" --pick {opts['pick']}" if opts.get("pick") else "")
+            rec = _data().store(d, "calc", stmt, cols, [row], extra=lambda q: {"evidence": {**item, "id": q}})
+            item = rec["evidence"]
+        print(json.dumps(item, ensure_ascii=False, indent=1))
+        if d is not None:
+            print(f'stored as {item["id"]}: cite it in a turn as {{"ref": "{item["id"]}"}} (scripts/round.py), or bind it in another calc as {item["id"]}')
+        else:
+            print("not stored (no --dir): paste the item into the turn's evidence")
     return 0
 
 

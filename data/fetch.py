@@ -22,10 +22,12 @@ Usage
 Override locations with BME_PAGES_ROOT / AVL_API_ROOT (or --bme-root / --avl-root).
 
 Outputs (in --out, default data/cache/<ts_code>/)
-  factsheet.md    human-readable sheet the experts read; every number labelled with its source
+  factsheet.md    human-readable sheet; every number labelled with its source
   factsheet.json  the same data, machine-readable, with provenance per block
   avl_raw.json    S1 JSON as read (yuan), for traceability
   bme_raw.json    S2 JSON as read (yuan), for traceability
+  facts.sqlite    one long table over all of the above, queried with scripts/data.py (describe /
+                  get / sql / duck); results are stored as q/<qid>.json and cited by id
 
 Design rules
   - Never silently merge the two sources. Each table says where it came from.
@@ -886,8 +888,15 @@ def main():
         json.dumps({"meta": meta, "cross_check": checks, "bme": duck, "avl": avl}, ensure_ascii=False, indent=1, default=str),
         encoding="utf-8",
     )
+    # query layer: one long facts table over the files just written (scripts/data.py)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("data_tool", Path(__file__).resolve().parent.parent / "scripts" / "data.py")
+    data_tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(data_tool)
+    facts = data_tool.build(out, quiet=True)
     bad = [c for c in checks if c["flag"] == "MISMATCH"]
     print(f"{ts_code} {name} ({industry}) → {out}")
+    print(f"  facts.sqlite: {facts['rows']} facts; `python3 scripts/data.py describe {out}` to start")
     print(f"  S1 AVL version {version} (quote {avl.get('quote', {}).get('trade_date')}); S2 BME exported {h.get('exported_at')}, FY{meta['bme_first_year']}–FY{meta['bme_last_year']}")
     print(f"  cross-check: {len(checks)} comparisons, {len(bad)} mismatches >1%")
     for c in bad[:10]:

@@ -5,22 +5,35 @@
   python3 scripts/improve.py ingest --all [--force]                         every reviewed round
   python3 scripts/improve.py proposals                                      draft card proposals from the log
   python3 scripts/improve.py report                                         trend table (run at session start)
+  python3 scripts/improve.py prune [--window N]                             checks and playbook entries idle for N rounds
 
 ingest, per round (idempotent):
   1. runs scripts/check_round.py and records errors/warnings;
   2. reads the observer note: severity counts and the `## Log` jsonl block (tags, see observer/TAGS.md);
-  3. appends to observer/log.jsonl and observer/metrics.jsonl;
+  3. appends to observer/log.jsonl and observer/metrics.jsonl (check errors and warnings, which rules
+     fired, stall signals, weaknesses by severity, knowledge cited, exact-provenance share, and
+     `data_tokens`: an estimate of the data-layer text one reader loaded — factsheet.md when the round
+     cites it, plus every scripts/data.py reply stored during the round);
   4. writes knowledge candidates into knowledge/: a `fact` whose every figure the checker verified
      keeps its confidence (never above medium if it rests on a default); an unverified fact is
      demoted to a hypothesis at confidence low; methods and hypotheses go in as proposed; a
      candidate the observer logged as `drop` is withheld;
-  5. promotes playbook entries: a pattern tag, or a workflow-level weakness tag, seen in two rounds.
+  5. promotes playbook entries: a pattern tag, or a shared weakness tag (workflow-level, or recurring
+     on two or more experts), seen in two rounds. Each pitfall is routed by the tag's `route` column
+     in observer/TAGS.md: `gate` means a deterministic truth check (provenance, units, confidence,
+     scope) and the entry names the check_round.py rule or asks for one; any other route names the
+     reference file under skills/ where the method or style lesson belongs. Only `gate` tags ever
+     become checker rules.
 
 proposals: a weakness tag on one expert in two different rounds, with no proposal yet for that
 expert/tag, becomes observer/proposals/<date>-<expert>-<tag>.md at status `drafting`, evidence
 filled from the log. A tag that reaches the threshold on two or more experts is a shared problem:
-it goes to the playbook as a pitfall (and to the checklist) instead of to each card. The orchestrator writes the Change and Risk, sets `proposed`, and hands it to
-an independent reviewer (skills/observe/SKILL.md).
+it goes to the playbook as a pitfall instead of to each card. The orchestrator writes the Change
+and Risk, sets `proposed`, and hands it to an independent reviewer (skills/observe/SKILL.md).
+
+prune: lists the checker rules that did not fire, and the playbook entries whose tag was not logged
+and whose id was not cited, in the last N ingested rounds (default 6). It changes nothing; the user
+retires a rule or an entry by hand.
 """
 from __future__ import annotations
 
@@ -62,10 +75,23 @@ def tag_table() -> dict[str, dict]:
     if not TAGS_MD.exists():
         return tags
     for line in TAGS_MD.read_text(encoding="utf-8").splitlines():
-        m = re.match(r"^\| `([a-z0-9-]+)` \| (.+?) \|(?: (.+?) \| (.+?) \|)?$", line)
+        m = re.match(r"^\| `([a-z0-9-]+)` \| (.+?) \|(?: (.+?) \| (.+?) \|(?: (.+?) \|)?)?$", line)
         if m:
-            tags[m.group(1)] = {"meaning": m.group(2), "target": (m.group(3) or "").strip(), "check": (m.group(4) or "").strip()}
+            tags[m.group(1)] = {"meaning": m.group(2), "target": (m.group(3) or "").strip(),
+                                "check": (m.group(4) or "").strip(), "route": (m.group(5) or "").strip()}
     return tags
+
+
+def route_of(tag: str, tags: dict[str, dict]) -> tuple[str, str]:
+    """(kind, where): kind is `gate` for a deterministic truth check, `method` for a lesson that
+    lives in a reference file, `unrouted` when TAGS.md has no route yet."""
+    t = tags.get(tag, {})
+    route, check = t.get("route", ""), t.get("check", "")
+    if route == "gate":
+        return "gate", (f"check_round.py {check}" if check and check != "—" else "no check_round.py rule yet: write one (CHECKLIST.md)")
+    if route:
+        return "method", route
+    return "unrouted", "add a `route` in observer/TAGS.md"
 
 
 def observer_note(round_path: Path) -> Path:
@@ -191,7 +217,10 @@ def promote_playbook(log: list[dict], out: list[str]):
         meaning = clean(tags.get(tag, {}).get("meaning", "")) or tag
         example = clean(latest.get("note", ""))
         if kind == "pitfall":
+            rkind, where = route_of(tag, tags)
             rule = f"Pitfall: {meaning}. Seen as: {example}"
+            rule += f" Gate: {where}." if rkind == "gate" else f" Method: {where}."
+            out.append(f"  route {tag}: {rkind} → {where}")
         else:
             rule = f"{meaning} Example: {example}"
         text = text.rstrip("\n") + f"\n- [P-{nid:03d}] ({TODAY}, kind: {kind}, tag: {tag}, source: {src}) {rule}\n"
@@ -202,6 +231,21 @@ def promote_playbook(log: list[dict], out: list[str]):
 
 
 # ---------- ingest ----------
+
+BAG_SOURCE = re.compile(r"^\s*(S1|S2|S2Q|FS|fact ?sheet|factsheet)\b", re.I)
+
+
+def round_data_tokens(r: dict, data_dir: Path) -> dict:
+    """Estimate of the data-layer text one reader loaded for this round: factsheet.md when the
+    round cites it (or predates stored query ids), plus every stored data.py reply created in the
+    round's window or cited by id. An estimate, not a measurement: see data.est_tokens."""
+    import data as dataq
+    srcs = [str(e.get("source", "")) for st in r.get("statements", []) or [] for e in st.get("evidence", []) or []]
+    qids = {m.group(1) for src in srcs for m in [re.match(r"^\s*(q\d{2,})\b", src)] if m}
+    cites_sheet = str(r.get("session_id", "")) < check_round.EXACT_FROM or any(BAG_SOURCE.match(src) for src in srcs)
+    since = None if int(r.get("round", 1)) == 1 else r.get("started_at")
+    return dataq.loaded_tokens(data_dir, since, r.get("ended_at"), qids, factsheet=cites_sheet)
+
 
 def ingest_round(round_path: Path, force: bool, out: list[str]):
     r = json.loads(round_path.read_text(encoding="utf-8"))
@@ -222,6 +266,7 @@ def ingest_round(round_path: Path, force: bool, out: list[str]):
     day = note_date or (r.get("ended_at") or TODAY)[:10]
     blob = json.dumps(r, ensure_ascii=False)
     kb_cited = len(re.findall(r"\bKB [FMH]-[A-Za-z0-9.-]+|\bP-\d{3}\b", blob))
+    loaded = round_data_tokens(r, round_path.parent.parent / "data")
     if not entries:
         out.append(f"{key['session']} r{rn}: observer note has no ```jsonl log block; weaknesses not tagged")
     tags = tag_table()
@@ -240,10 +285,17 @@ def ingest_round(round_path: Path, force: bool, out: list[str]):
     metrics.append({**key, "ts_code": ts_code, "date": day, "check_errors": summary["errors"], "check_warnings": summary["warnings"],
                     "weak_high": sev["high"], "weak_medium": sev["medium"], "weak_low": sev["low"],
                     "kb_cited": kb_cited, "thinkers": len(r.get("thinkers_consulted") or []),
-                    "candidates": len(r.get("knowledge_candidates") or [])})
+                    "candidates": len(r.get("knowledge_candidates") or []),
+                    "exact_share": summary.get("exact_share"), "data_tokens": loaded["tokens"],
+                    "data_queries": loaded["queries"], "stall_signals": summary.get("stall_signals", []),
+                    "fired": summary.get("fired", {})})
     metrics.sort(key=lambda m: (m["session"], m["round"]))
     write_jsonl(METRICS, metrics)
-    out.append(f"{key['session']} r{rn}: check {summary['errors']}E/{summary['warnings']}W · weaknesses {sev['high']}/{sev['medium']}/{sev['low']} · log +{len(entries) - len(drops)} · KB cited {kb_cited}")
+    ex = summary.get("exact_share")
+    out.append(f"{key['session']} r{rn}: check {summary['errors']}E/{summary['warnings']}W · weaknesses {sev['high']}/{sev['medium']}/{sev['low']} · log +{len(entries) - len(drops)} · KB cited {kb_cited}"
+               f" · exact {'—' if ex is None else f'{ex:.0%}'} · data ≈{loaded['tokens']} tokens ({loaded['queries']} queries"
+               f"{', fact sheet' if loaded['factsheet_tokens'] else ''})"
+               + (f" · stall {','.join(summary['stall_signals'])}" if summary.get("stall_signals") else ""))
     write_candidates(r, summary, drops, verified, name, out)
     promote_playbook(log, out)
 
@@ -280,11 +332,13 @@ def draft_proposals(out: list[str]):
         if len(rounds) < THRESHOLD or f"{expert}/{tag}" in have:
             continue
         if experts_per_tag[tag] >= 2:
-            out.append(f"  {expert}/{tag}: tag recurs on {experts_per_tag[tag]} experts — a shared problem; routed to the playbook/checklist, no card proposal")
+            rkind, where = route_of(tag, tags)
+            out.append(f"  {expert}/{tag}: tag recurs on {experts_per_tag[tag]} experts — a shared problem; playbook pitfall, {rkind}: {where}; no card proposal")
             continue
         target = tags.get(tag, {}).get("target", "") or "§3 Method"
         if target.startswith("—"):
-            out.append(f"  {expert}/{tag}: workflow-level tag, no card proposal (playbook/check rule instead)")
+            rkind, where = route_of(tag, tags)
+            out.append(f"  {expert}/{tag}: workflow-level tag, no card proposal (playbook pitfall, {rkind}: {where})")
             continue
         fn = PROPOSALS / f"{TODAY}-{expert}-{tag}.md"
         ev_lines = "\n".join(
@@ -335,10 +389,14 @@ def report() -> str:
     log = read_jsonl(LOG)
     lines = ["# Improvement report", ""]
     if metrics:
-        lines += ["| session | r | check E/W | weaknesses H/M/L | KB cited | thinkers |", "|---|---|---|---|---|---|"]
+        lines += ["| session | r | check E/W | weaknesses H/M/L | KB cited | thinkers | stalls | exact prov. | data tokens |",
+                  "|---|---|---|---|---|---|---|---|---|"]
         for m in metrics:
+            ex, dt = m.get("exact_share"), m.get("data_tokens")
             lines.append(f"| {m['session']} | {m['round']} | {m['check_errors']}/{m['check_warnings']} | "
-                         f"{m['weak_high']}/{m['weak_medium']}/{m['weak_low']} | {m['kb_cited']} | {m.get('thinkers', 0)} |")
+                         f"{m['weak_high']}/{m['weak_medium']}/{m['weak_low']} | {m['kb_cited']} | {m.get('thinkers', 0)} | "
+                         f"{','.join(m.get('stall_signals') or []) or '—'} | "
+                         f"{'—' if ex is None else f'{ex:.0%}'} | {'—' if dt is None else f'≈{dt:,}'} |")
         last = metrics[-3:]
         lines += ["", f"Last {len(last)} rounds: errors {sum(m['check_errors'] for m in last)}, high/medium weaknesses "
                       f"{sum(m['weak_high'] + m['weak_medium'] for m in last)}, KB cited {sum(m['kb_cited'] for m in last)}."]
@@ -369,6 +427,73 @@ def report() -> str:
     return "\n".join(lines) + "\n"
 
 
+# ---------- prune ----------
+
+def last_rounds(window: int) -> list[dict]:
+    metrics = read_jsonl(METRICS)
+    return sorted(metrics, key=lambda m: (m.get("date", ""), m["session"], m["round"]))[-window:]
+
+
+def round_path_of(m: dict) -> Path:
+    ts, sid = m["session"].split("/", 1)
+    return ROOT / "sessions" / ts / sid / "rounds" / f"round-{int(m['round']):02d}.json"
+
+
+def prune(window: int) -> str:
+    """What has gone idle: checker rules that did not fire and playbook entries neither logged nor
+    cited in the last `window` ingested rounds. A list for the user; nothing is removed."""
+    recent = last_rounds(window)
+    if not recent:
+        return "No rounds ingested yet.\n"
+    keys = {(m["session"], m["round"]) for m in recent}
+    fired: Counter = Counter()
+    for m in recent:
+        f = m.get("fired")
+        if f is None:  # ingested before `fired` was recorded: run the checker now
+            p = round_path_of(m)
+            f = check_round.run(p)[1].get("fired", {}) if p.exists() else {}
+        fired.update(f)
+    rules = check_round.rule_ids()
+    idle_gate = [c for c in rules if not fired.get(c) and c[0] in "NUC"]
+    idle_rules = [c for c in rules if not fired.get(c) and c[0] not in "NUCT"]
+    log = [e for e in read_jsonl(LOG) if (e["session"], e["round"]) in keys]
+    logged_tags = Counter(e["tag"] for e in log if e.get("tag"))
+    cited: Counter = Counter()
+    for m in recent:
+        p = round_path_of(m)
+        texts = [p.read_text(encoding="utf-8")] if p.exists() else []
+        note = observer_note(p)
+        if note.exists():
+            texts.append(note.read_text(encoding="utf-8"))
+        for pid in set(re.findall(r"\bP-\d{3}\b", "\n".join(texts))):
+            cited[pid] += 1
+    span = f"last {len(recent)} ingested rounds ({recent[0]['session']} r{recent[0]['round']} → {recent[-1]['session']} r{recent[-1]['round']})"
+    lines = [f"# Prune candidates — {span}", "", "Nothing is removed here. Retire by hand: delete the playbook line, or remove the rule",
+             "from scripts/check_round.py and skills/analyze/CHECKLIST.md (or round-checks.md for an advisory one).", ""]
+    lines += ["## Advisory checker rules that did not fire (D, R)", ""]
+    lines += [f"- {c}" for c in idle_rules] or ["- none"]
+    active = ", ".join(f"{c}×{n}" for c, n in sorted(fired.items()))
+    lines += ["", f"Fired: {active or 'nothing'}. Gate rules idle in the window: {', '.join(idle_gate) or 'none'} — "
+                  "a safeguard is kept whether or not it fires; retire one only if it is wrong. Stall signals (T1–T4) are information and are not pruned.", ""]
+    lines += ["## Playbook entries neither logged nor cited", ""]
+    idle = 0
+    if PLAYBOOK.exists():
+        for line in PLAYBOOK.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"- \[(P-\d{3})\] \((\d{4}-\d{2}-\d{2}), kind: (\w+), tag: ([a-z0-9-]+)", line)
+            if not m:
+                continue
+            pid, day, kind, tag = m.groups()
+            if logged_tags.get(tag) or cited.get(pid):
+                continue
+            idle += 1
+            lines.append(f"- {pid} ({kind}: `{tag}`, {day}) — tag not logged, id not cited")
+    if not idle:
+        lines.append("- none")
+    lines += ["", "A pitfall whose tag stopped appearing may be learned, or may have moved out of the Observer's sight;",
+              "read two recent notes before retiring it."]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str]) -> int:
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -394,6 +519,12 @@ def main(argv: list[str]) -> int:
             out.append("no expert/tag pair has reached the threshold")
     elif cmd == "report":
         print(report(), end="")
+        return 0
+    elif cmd == "prune":
+        window = 6
+        if "--window" in rest:
+            window = int(rest[rest.index("--window") + 1])
+        print(prune(window), end="")
         return 0
     else:
         print(f"unknown command {cmd}")
